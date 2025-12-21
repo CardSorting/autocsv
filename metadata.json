@@ -1,0 +1,5 @@
+{
+  "name": "AutoCSV for E-commerce",
+  "description": "Upload product images to automatically generate populated CSV files with unique names, SEO descriptions, and attributes using Gemini Vision.",
+  "requestFramePermissions": []
+}
