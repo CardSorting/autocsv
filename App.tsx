@@ -1,10 +1,12 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import JSZip from 'jszip';
 import { ImageUploader } from './components/ImageUploader';
 import { ProductCard } from './components/ProductCard';
 import { analyzeImage } from './services/geminiService';
 import { ProductData, ProcessingState } from './types';
 import { CSV_HEADERS, CSV_HEADER_STRING } from './constants';
-import { FileDown, Sparkles, AlertCircle, Loader2, Trash2 } from 'lucide-react';
+import { processImageForGemini } from './utils/imageUtils';
+import { FileDown, Sparkles, AlertCircle, Loader2, Trash2, Layers, Package, Settings, Info } from 'lucide-react';
 
 export default function App() {
   const [products, setProducts] = useState<ProductData[]>([]);
@@ -13,38 +15,58 @@ export default function App() {
     current: 0,
     status: 'idle',
   });
+  
+  // Set default domain to match WordPress/WooCommerce standard uploads folder structure
+  // Example: https://meowacc.com/wp-content/uploads/2025/12/
+  const [imageBaseUrl, setImageBaseUrl] = useState(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    return `https://meowacc.com/wp-content/uploads/${year}/${month}/`;
+  });
 
-  const convertFileToBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = () => {
-        const result = reader.result as string;
-        // Strip the data:image/xyz;base64, part if needed by the service, 
-        // but analyzeImage extracts the base64 part.
-        // However, the `inlineData.data` for gemini expects *only* the base64 string without prefix.
-        const base64Data = result.split(',')[1]; 
-        resolve(base64Data);
-      };
-      reader.onerror = (error) => reject(error);
-    });
-  };
+  const [isPackaging, setIsPackaging] = useState(false);
 
-  const processImages = async (files: File[]) => {
-    setProcessingState({ total: files.length, current: 0, status: 'processing' });
+  // Queue state
+  const [queue, setQueue] = useState<File[]>([]);
+  const processingRef = useRef(false);
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
+  // Queue Processor
+  useEffect(() => {
+    const processNextItem = async () => {
+      // Guard: If already processing or queue empty, do nothing
+      if (processingRef.current || queue.length === 0) {
+        // Check if we just finished a batch
+        if (queue.length === 0 && processingState.status === 'processing' && !processingRef.current) {
+             setProcessingState(prev => ({ ...prev, status: 'completed' }));
+             // Reset to idle after a delay
+             setTimeout(() => {
+               setProcessingState(prev => {
+                 // Only reset if still completed (user hasn't started new batch)
+                 return prev.status === 'completed' ? { ...prev, status: 'idle' } : prev;
+               });
+             }, 2000);
+        }
+        return;
+      }
+
+      processingRef.current = true;
+      const file = queue[0];
+
       try {
-        const base64Data = await convertFileToBase64(file);
-        // We use the full data URL for the preview in the UI
+        // Create a local preview URL for the UI immediately
         const previewUrl = URL.createObjectURL(file);
         
-        const partialData = await analyzeImage(base64Data, file.type);
+        // Process and optimize image for API (Resize & Compress)
+        const { base64, mimeType } = await processImageForGemini(file);
+        
+        // Call Gemini API
+        const partialData = await analyzeImage(base64, mimeType);
         
         const newProduct: ProductData = {
           id: crypto.randomUUID(),
           imagePreview: previewUrl,
+          fileName: file.name, // Store original filename for reference
           post_title: partialData.post_title || 'Untitled Product',
           post_name: partialData.post_name || 'untitled-product',
           post_status: 'publish',
@@ -66,17 +88,35 @@ export default function App() {
         };
 
         setProducts((prev) => [...prev, newProduct]);
-        setProcessingState((prev) => ({ ...prev, current: i + 1 }));
+        
+        // Update progress
+        setProcessingState(prev => ({ ...prev, current: prev.current + 1 }));
 
       } catch (error) {
         console.error(`Error processing file ${file.name}:`, error);
-        // Continue to next image even if one fails
+        // We still increment processed count to keep progress bar moving
+        setProcessingState(prev => ({ ...prev, current: prev.current + 1 }));
+      } finally {
+        // Remove processed item from queue
+        setQueue(prev => prev.slice(1));
+        processingRef.current = false;
       }
-    }
+    };
 
-    setProcessingState({ total: 0, current: 0, status: 'completed' });
-    setTimeout(() => setProcessingState(prev => ({...prev, status: 'idle'})), 2000);
-  };
+    processNextItem();
+  }, [queue, processingState.status]);
+
+  const handleUpload = useCallback((files: File[]) => {
+    setProcessingState(prev => {
+      const isNewBatch = prev.status === 'idle' || prev.status === 'completed';
+      return {
+        total: isNewBatch ? files.length : prev.total + files.length,
+        current: isNewBatch ? 0 : prev.current,
+        status: 'processing'
+      };
+    });
+    setQueue(prev => [...prev, ...files]);
+  }, []);
 
   const handleUpdateProduct = useCallback((id: string, data: Partial<ProductData>) => {
     setProducts((prev) => prev.map(p => p.id === id ? { ...p, ...data } : p));
@@ -92,80 +132,114 @@ export default function App() {
     }
   }
 
-  const generateCSV = () => {
-    // CSV Logic matching strict WooCommerce format or user provided structure
-    // We strictly follow the headers from constants.ts
-    const rows = products.map(p => {
-      const rowData = {
-        post_title: p.post_title,
-        post_name: p.post_name,
-        post_status: p.post_status,
-        sku: p.sku,
-        post_content: p.description, // Mapped
-        post_excerpt: p.short_description, // Mapped
-        downloadable: 'no',
-        virtual: 'no',
-        visibility: 'visible',
-        stock: '', // blank usually means managed or infinite depending on manage_stock
-        stock_status: p.stock_status,
-        backorders: 'no',
-        manage_stock: 'no',
-        regular_price: p.regular_price,
-        sale_price: p.sale_price,
-        weight: p.weight,
-        length: p.length,
-        width: p.width,
-        height: p.height,
-        tax_status: 'taxable',
-        tax_class: '',
-        'tax:product_type': (p.color_options || p.size_options) ? 'variable' : 'simple',
-        'tax:product_cat': p.tax_product_cat,
-        'tax:product_tag': p.tax_product_tag,
-        'tax:product_brand': p.tax_product_brand,
-        'attribute:Color': p.color_options ? 'Color' : '',
-        'attribute_data:Color': p.color_options ? `0|1|1` : '', // 0=visible, 1=variation, 1=taxonomy? Adjust based on simple need. Usually '1|1|1' or similar. Using user sample '0|1|1'
-        'attribute:Size': p.size_options ? 'Size' : '',
-        'attribute_data:Size': p.size_options ? `0|1|1` : '',
-      };
+  const generatePackage = async () => {
+    if (products.length === 0) return;
+    setIsPackaging(true);
+
+    try {
+      const zip = new JSZip();
+      const imgFolder = zip.folder("images");
       
-      // Escape fields with quotes if they contain commas
-      return CSV_HEADERS.map(header => {
-        let val = (rowData as any)[header] || '';
-        // Format attributes values specifically if needed, but here we assume the p.color_options is already piped
-        // Actually, we need to inject the Values into the CSV?
-        // Wait, the user example has: 
-        // attribute:Color -> "Color"
-        // attribute_data:Color -> "0|1|1"
-        // BUT WHERE ARE THE VALUES? 
-        // Ah, looking at user sample: 
-        // attribute:Color -> "Color"
-        // attribute_data:Color -> "0|1|1"
-        // ... Wait, standard WC CSV has 'attribute_name:Color', 'attribute_value:Color', 'attribute_visible:Color', 'attribute_global:Color' usually.
-        // But user provided sample: 
-        // attribute:Color, attribute_data:Color, attribute:Size, attribute_data:Size
-        // AND THEN rows have:
-        // "Black | White", "0|1|1", "US 8 | ...", "0|1|1"
-        // So `attribute:Color` holds the VALUES. `attribute_data:Color` holds the flags.
+      // We need to fetch the blobs from the object URLs to zip them
+      // We also rename them to match the SEO friendly slug
+      const processedRows = await Promise.all(products.map(async (p) => {
+        // 1. Determine new filename based on slug
+        const extension = p.fileName.split('.').pop() || 'jpg';
+        const cleanSlug = p.post_name.replace(/[^a-z0-9-]/g, '-').toLowerCase();
+        const newFileName = `${cleanSlug}.${extension}`;
         
-        if (header === 'attribute:Color') return p.color_options;
-        if (header === 'attribute:Size') return p.size_options;
-
-        if (typeof val === 'string' && (val.includes(',') || val.includes('"') || val.includes('\n'))) {
-          val = `"${val.replace(/"/g, '""')}"`;
+        // 2. Add image to zip
+        try {
+          const response = await fetch(p.imagePreview);
+          const blob = await response.blob();
+          if (imgFolder) {
+            imgFolder.file(newFileName, blob);
+          }
+        } catch (e) {
+          console.error(`Failed to pack image for ${p.post_title}`, e);
         }
-        return val;
-      }).join(',');
-    });
 
-    const csvContent = [CSV_HEADER_STRING, ...rows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', 'products_export.csv');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+        // 3. Construct URL for CSV
+        // If user provided a base URL, prepend it. Otherwise use simple filename (relative)
+        const finalUrl = imageBaseUrl 
+          ? `${imageBaseUrl.replace(/\/$/, '')}/${newFileName}`
+          : newFileName;
+
+        // 4. Return row data
+        return {
+          ...p,
+          finalImageValue: finalUrl
+        };
+      }));
+
+      // Generate CSV content
+      const rows = processedRows.map(p => {
+        const rowData = {
+          post_title: p.post_title,
+          post_name: p.post_name,
+          post_status: p.post_status,
+          sku: p.sku,
+          images: p.finalImageValue,
+          post_content: p.description,
+          post_excerpt: p.short_description,
+          downloadable: 'no',
+          virtual: 'no',
+          visibility: 'visible',
+          stock: '',
+          stock_status: p.stock_status,
+          backorders: 'no',
+          manage_stock: 'no',
+          regular_price: p.regular_price,
+          sale_price: p.sale_price,
+          weight: p.weight,
+          length: p.length,
+          width: p.width,
+          height: p.height,
+          tax_status: 'taxable',
+          tax_class: '',
+          'tax:product_type': (p.color_options || p.size_options) ? 'variable' : 'simple',
+          'tax:product_cat': p.tax_product_cat,
+          'tax:product_tag': p.tax_product_tag,
+          'tax:product_brand': p.tax_product_brand,
+          'attribute:Color': p.color_options ? 'Color' : '',
+          'attribute_data:Color': p.color_options ? `0|1|1` : '',
+          'attribute:Size': p.size_options ? 'Size' : '',
+          'attribute_data:Size': p.size_options ? `0|1|1` : '',
+        };
+        
+        return CSV_HEADERS.map(header => {
+          let val = (rowData as any)[header] || '';
+          
+          if (header === 'attribute:Color') return p.color_options;
+          if (header === 'attribute:Size') return p.size_options;
+
+          if (typeof val === 'string' && (val.includes(',') || val.includes('"') || val.includes('\n'))) {
+            val = `"${val.replace(/"/g, '""')}"`;
+          }
+          return val;
+        }).join(',');
+      });
+
+      const csvContent = [CSV_HEADER_STRING, ...rows].join('\n');
+      zip.file("products.csv", csvContent);
+
+      // Generate and download zip
+      const content = await zip.generateAsync({ type: "blob" });
+      const url = URL.createObjectURL(content);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `autocsv_export_${new Date().toISOString().slice(0,10)}.zip`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+    } catch (err) {
+      console.error("Failed to generate zip", err);
+      alert("Failed to generate zip file.");
+    } finally {
+      setIsPackaging(false);
+    }
   };
 
   return (
@@ -192,15 +266,15 @@ export default function App() {
               </button>
             )}
             <button
-              onClick={generateCSV}
-              disabled={products.length === 0 || processingState.status === 'processing'}
+              onClick={generatePackage}
+              disabled={products.length === 0 || (processingState.status === 'processing' && queue.length > 0) || isPackaging}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all shadow-sm
-                ${products.length > 0 && processingState.status !== 'processing'
+                ${products.length > 0 && !isPackaging && !(processingState.status === 'processing' && queue.length > 0)
                   ? 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-indigo-200'
                   : 'bg-gray-200 text-gray-400 cursor-not-allowed'}`}
             >
-              <FileDown size={18} />
-              Export CSV
+              {isPackaging ? <Loader2 className="animate-spin" size={18} /> : <Package size={18} />}
+              {isPackaging ? 'Zipping...' : 'Download ZIP'}
             </button>
           </div>
         </div>
@@ -222,18 +296,46 @@ export default function App() {
         {/* Uploader */}
         <div className="max-w-3xl mx-auto">
           <ImageUploader 
-            onUpload={processImages} 
-            disabled={processingState.status === 'processing'} 
+            onUpload={handleUpload} 
+            disabled={false} // Always allow uploading to queue
           />
         </div>
 
-        {/* Progress Bar */}
+        {/* Configuration Panel (Only visible when items exist) */}
+        {products.length > 0 && (
+          <div className="max-w-3xl mx-auto bg-white p-4 rounded-lg border border-gray-200 shadow-sm flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
+             <div className="flex items-center gap-3">
+               <div className="bg-indigo-50 p-2 rounded-md text-indigo-600">
+                 <Settings size={20} />
+               </div>
+               <div>
+                 <h3 className="text-sm font-semibold text-gray-900">Image Hosting Configuration</h3>
+                 <p className="text-xs text-gray-500">How should image URLs appear in the CSV?</p>
+               </div>
+             </div>
+             
+             <div className="flex-grow max-w-md w-full relative group">
+                <input
+                  type="text"
+                  placeholder={`e.g. https://meowacc.com/wp-content/uploads/${new Date().getFullYear()}/${String(new Date().getMonth()+1).padStart(2,'0')}/`}
+                  value={imageBaseUrl}
+                  onChange={(e) => setImageBaseUrl(e.target.value)}
+                  className="w-full pl-3 pr-8 py-2 text-sm border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+                />
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 group-hover:text-gray-600 cursor-help" title="The folder where you will upload the ZIP contents. Default matches standard WordPress organization.">
+                  <Info size={16} />
+                </div>
+             </div>
+          </div>
+        )}
+
+        {/* Progress Bar & Queue Status */}
         {processingState.status === 'processing' && (
           <div className="max-w-xl mx-auto bg-white rounded-lg p-6 shadow-sm border border-indigo-100 animate-fadeIn">
             <div className="flex items-center justify-between mb-2">
               <span className="text-sm font-medium text-indigo-900 flex items-center gap-2">
                 <Loader2 className="animate-spin" size={16} />
-                Analyzing with Gemini...
+                {queue.length > 0 ? 'Analyzing with Gemini...' : 'Finalizing...'}
               </span>
               <span className="text-sm font-medium text-indigo-600">
                 {processingState.current} / {processingState.total}
@@ -245,9 +347,17 @@ export default function App() {
                 style={{ width: `${(processingState.current / processingState.total) * 100}%` }}
               />
             </div>
-            <p className="text-xs text-gray-400 mt-2 text-center">
-              Generating titles, prices, and SEO descriptions.
-            </p>
+            <div className="flex justify-between items-center mt-2">
+               <p className="text-xs text-gray-400">
+                Generating titles, prices, and SEO descriptions.
+              </p>
+              {queue.length > 0 && (
+                <div className="flex items-center gap-1 text-xs text-indigo-500 font-medium bg-indigo-50 px-2 py-1 rounded-full">
+                  <Layers size={12} />
+                  {queue.length} in queue
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -259,7 +369,7 @@ export default function App() {
                 Generated Products ({products.length})
               </h2>
               <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded">
-                Review and edit before exporting
+                Review and edit before downloading package
               </span>
             </div>
             <div className="grid grid-cols-1 gap-4">

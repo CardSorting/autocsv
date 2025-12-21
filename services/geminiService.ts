@@ -8,7 +8,7 @@ For each image:
 1. Identify the product name (creative and unique).
 2. Generate a URL-friendly slug.
 3. Write a compelling, SEO-friendly product description (HTML allowed) and a short excerpt.
-4. Estimate a realistic regular price and sale price (if it looks like a deal).
+4. Estimate a realistic regular price and sale price. Return ONLY the number (e.g., "29.99"), no currency symbols. If unsure, pick a single specific realistic value, do NOT return a range.
 5. Detect colors and sizes if applicable (e.g., for shoes, clothes). If not applicable, leave empty.
 6. Categorize the product and generate relevant tags.
 7. Estimate physical dimensions (weight, length, width, height) if possible, or leave blank.
@@ -23,6 +23,14 @@ const getGeminiClient = () => {
     throw new Error("API Key is missing. Please set process.env.API_KEY.");
   }
   return new GoogleGenAI({ apiKey });
+};
+
+const sanitizePrice = (price: string | undefined): string => {
+  if (!price) return '';
+  // Match the first valid number sequence (integer or decimal)
+  // This handles "$19.99" -> "19.99", "10 USD" -> "10", "10-20" -> "10"
+  const match = price.match(/(\d+(\.\d{1,2})?)/);
+  return match ? match[0] : '';
 };
 
 export const analyzeImage = async (base64Image: string, mimeType: string): Promise<Partial<ProductData>> => {
@@ -73,7 +81,11 @@ export const analyzeImage = async (base64Image: string, mimeType: string): Promi
     });
 
     if (response.text) {
-      return JSON.parse(response.text);
+      const data = JSON.parse(response.text);
+      // Sanitize prices
+      if (data.regular_price) data.regular_price = sanitizePrice(data.regular_price);
+      if (data.sale_price) data.sale_price = sanitizePrice(data.sale_price);
+      return data;
     }
     throw new Error("No data returned from Gemini");
 

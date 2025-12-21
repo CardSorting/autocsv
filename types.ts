@@ -1,6 +1,7 @@
 export interface ProductData {
   id: string; // Internal ID for UI
   imagePreview: string; // Base64 or URL
+  fileName: string; // Original filename for CSV import
   post_title: string;
   post_name: string; // slug
   post_status: 'publish' | 'draft';

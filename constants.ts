@@ -3,6 +3,7 @@ export const CSV_HEADERS = [
   "post_name",
   "post_status",
   "sku",
+  "images",
   "post_content", // Added for Description
   "post_excerpt", // Added for Short Description
   "downloadable",

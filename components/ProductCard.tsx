@@ -1,12 +1,19 @@
 import React, { useState } from 'react';
 import { ProductData } from '../types';
-import { Edit2, Check, X, ChevronDown, ChevronUp } from 'lucide-react';
+import { Edit2, Check, X, ChevronDown, ChevronUp, AlertCircle } from 'lucide-react';
 
 interface ProductCardProps {
   product: ProductData;
   onUpdate: (id: string, data: Partial<ProductData>) => void;
   onRemove: (id: string) => void;
 }
+
+// Helper to validate price string (simple float validation)
+const isValidPrice = (price: string) => {
+  if (!price) return true; // Allow empty, user might fill later
+  // Matches "10", "10.5", "10.99"
+  return /^\d+(\.\d{0,2})?$/.test(price);
+};
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product, onUpdate, onRemove }) => {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -15,6 +22,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onUpdate, onR
   const handleChange = (key: keyof ProductData, value: string) => {
     onUpdate(product.id, { [key]: value });
   };
+
+  const isRegularPriceValid = isValidPrice(product.regular_price);
+  const isSalePriceValid = isValidPrice(product.sale_price);
 
   return (
     <div className="bg-white rounded-lg border border-gray-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden">
@@ -100,21 +110,47 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onUpdate, onR
             <div className="grid grid-cols-2 gap-4">
                <div>
                 <label className="block text-xs font-medium text-gray-500 mb-1">Regular Price</label>
-                <input
-                  type="text"
-                  value={product.regular_price}
-                  onChange={(e) => handleChange('regular_price', e.target.value)}
-                  className="w-full text-sm rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-2 border"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={product.regular_price}
+                    onChange={(e) => handleChange('regular_price', e.target.value)}
+                    className={`w-full text-sm rounded-md shadow-sm p-2 border ${
+                      isRegularPriceValid
+                        ? 'border-gray-300 focus:border-indigo-500 focus:ring-indigo-500'
+                        : 'border-red-300 focus:border-red-500 focus:ring-red-500 text-red-900 pr-10'
+                    }`}
+                    placeholder="0.00"
+                  />
+                  {!isRegularPriceValid && (
+                    <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
+                      <AlertCircle className="h-4 w-4 text-red-500" />
+                    </div>
+                  )}
+                </div>
+                {!isRegularPriceValid && <p className="mt-1 text-xs text-red-500">Invalid price format</p>}
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-500 mb-1">Sale Price</label>
-                <input
-                  type="text"
-                  value={product.sale_price}
-                  onChange={(e) => handleChange('sale_price', e.target.value)}
-                  className="w-full text-sm rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-2 border"
-                />
+                 <div className="relative">
+                  <input
+                    type="text"
+                    value={product.sale_price}
+                    onChange={(e) => handleChange('sale_price', e.target.value)}
+                    className={`w-full text-sm rounded-md shadow-sm p-2 border ${
+                      isSalePriceValid
+                        ? 'border-gray-300 focus:border-indigo-500 focus:ring-indigo-500'
+                        : 'border-red-300 focus:border-red-500 focus:ring-red-500 text-red-900 pr-10'
+                    }`}
+                    placeholder="0.00"
+                  />
+                  {!isSalePriceValid && (
+                    <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
+                      <AlertCircle className="h-4 w-4 text-red-500" />
+                    </div>
+                  )}
+                </div>
+                 {!isSalePriceValid && <p className="mt-1 text-xs text-red-500">Invalid price format</p>}
               </div>
             </div>
 
