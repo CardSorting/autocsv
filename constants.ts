@@ -1,4 +1,5 @@
-export const CSV_HEADERS = [
+
+export const WOOCOMMERCE_HEADERS = [
   "post_title",
   "post_name",
   "post_status",
@@ -31,4 +32,57 @@ export const CSV_HEADERS = [
   "attribute_data:Size"
 ];
 
-export const CSV_HEADER_STRING = CSV_HEADERS.join(",");
+export const SHOPIFY_HEADERS = [
+  "Handle",
+  "Title",
+  "Body (HTML)",
+  "Vendor",
+  "Standard Product Type",
+  "Custom Product Type",
+  "Tags",
+  "Published",
+  "Option1 Name",
+  "Option1 Value",
+  "Option2 Name",
+  "Option2 Value",
+  "Option3 Name",
+  "Option3 Value",
+  "Variant SKU",
+  "Variant Grams",
+  "Variant Inventory Tracker",
+  "Variant Inventory Qty",
+  "Variant Inventory Policy",
+  "Variant Fulfillment Service",
+  "Variant Price",
+  "Variant Compare At Price",
+  "Variant Requires Shipping",
+  "Variant Taxable",
+  "Variant Barcode",
+  "Image Src",
+  "Image Position",
+  "Image Alt Text",
+  "Gift Card",
+  "SEO Title",
+  "SEO Description",
+  "Google Shopping / Google Product Category",
+  "Google Shopping / Gender",
+  "Google Shopping / Age Group",
+  "Google Shopping / MPN",
+  "Google Shopping / AdWords Grouping",
+  "Google Shopping / AdWords Labels",
+  "Google Shopping / Condition",
+  "Google Shopping / Custom Product",
+  "Google Shopping / Custom Label 0",
+  "Google Shopping / Custom Label 1",
+  "Google Shopping / Custom Label 2",
+  "Google Shopping / Custom Label 3",
+  "Google Shopping / Custom Label 4",
+  "Variant Image",
+  "Variant Weight Unit",
+  "Variant Tax Code",
+  "Cost per item",
+  "Status"
+];
+
+export const WOOCOMMERCE_HEADER_STRING = WOOCOMMERCE_HEADERS.join(",");
+export const SHOPIFY_HEADER_STRING = SHOPIFY_HEADERS.join(",");

@@ -4,9 +4,11 @@ import { ImageUploader } from './components/ImageUploader';
 import { ProductCard } from './components/ProductCard';
 import { analyzeImage } from './services/geminiService';
 import { ProductData, ProcessingState } from './types';
-import { CSV_HEADERS, CSV_HEADER_STRING } from './constants';
+import { WOOCOMMERCE_HEADERS, WOOCOMMERCE_HEADER_STRING, SHOPIFY_HEADERS, SHOPIFY_HEADER_STRING } from './constants';
 import { processImageForGemini } from './utils/imageUtils';
-import { FileDown, Sparkles, AlertCircle, Loader2, Trash2, Layers, Package, Settings, Info } from 'lucide-react';
+import { FileDown, Sparkles, AlertCircle, Loader2, Trash2, Layers, Package, Settings, Info, Globe, ShoppingBag, Store } from 'lucide-react';
+
+type Platform = 'woocommerce' | 'shopify';
 
 export default function App() {
   const [products, setProducts] = useState<ProductData[]>([]);
@@ -16,14 +18,11 @@ export default function App() {
     status: 'idle',
   });
   
-  // Set default domain to match WordPress/WooCommerce standard uploads folder structure
-  // Example: https://meowacc.com/wp-content/uploads/2025/12/
-  const [imageBaseUrl, setImageBaseUrl] = useState(() => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    return `https://meowacc.com/wp-content/uploads/${year}/${month}/`;
-  });
+  // Platform selection state
+  const [platform, setPlatform] = useState<Platform>('woocommerce');
+
+  // Store Domain State - User just enters the main site URL
+  const [storeDomain, setStoreDomain] = useState('https://meowacc.com');
 
   const [isPackaging, setIsPackaging] = useState(false);
 
@@ -132,6 +131,29 @@ export default function App() {
     }
   }
 
+  // Calculate current date path components once
+  const getCurrentDatePath = () => {
+    if (platform === 'shopify') {
+        return ''; // Shopify doesn't have a standard predictable date folder by default unless set up manually
+    }
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    return `/wp-content/uploads/${year}/${month}`;
+  };
+
+  // Helper to normalize domain input (add protocol, remove trailing slash)
+  const getFormattedBaseUrl = (domain: string) => {
+    let url = domain.trim();
+    if (!url) return '';
+    // Add protocol if missing
+    if (!/^https?:\/\//i.test(url)) {
+      url = `https://${url}`;
+    }
+    // Remove trailing slash
+    return url.replace(/\/$/, '');
+  };
+
   const generatePackage = async () => {
     if (products.length === 0) return;
     setIsPackaging(true);
@@ -140,6 +162,9 @@ export default function App() {
       const zip = new JSZip();
       const imgFolder = zip.folder("images");
       
+      const uploadPath = getCurrentDatePath();
+      const normalizedDomain = getFormattedBaseUrl(storeDomain);
+
       // We need to fetch the blobs from the object URLs to zip them
       // We also rename them to match the SEO friendly slug
       const processedRows = await Promise.all(products.map(async (p) => {
@@ -160,10 +185,13 @@ export default function App() {
         }
 
         // 3. Construct URL for CSV
-        // If user provided a base URL, prepend it. Otherwise use simple filename (relative)
-        const finalUrl = imageBaseUrl 
-          ? `${imageBaseUrl.replace(/\/$/, '')}/${newFileName}`
-          : newFileName;
+        let finalUrl = newFileName;
+        if (normalizedDomain) {
+           // For WooCommerce: normalizedDomain + /wp-content/.../ + filename
+           // For Shopify: normalizedDomain + / + filename
+           // uploadPath comes with leading slash for Woo, empty for Shopify
+           finalUrl = `${normalizedDomain}${uploadPath}/${newFileName}`;
+        }
 
         // 4. Return row data
         return {
@@ -173,54 +201,108 @@ export default function App() {
       }));
 
       // Generate CSV content
-      const rows = processedRows.map(p => {
-        const rowData = {
-          post_title: p.post_title,
-          post_name: p.post_name,
-          post_status: p.post_status,
-          sku: p.sku,
-          images: p.finalImageValue,
-          post_content: p.description,
-          post_excerpt: p.short_description,
-          downloadable: 'no',
-          virtual: 'no',
-          visibility: 'visible',
-          stock: '',
-          stock_status: p.stock_status,
-          backorders: 'no',
-          manage_stock: 'no',
-          regular_price: p.regular_price,
-          sale_price: p.sale_price,
-          weight: p.weight,
-          length: p.length,
-          width: p.width,
-          height: p.height,
-          tax_status: 'taxable',
-          tax_class: '',
-          'tax:product_type': (p.color_options || p.size_options) ? 'variable' : 'simple',
-          'tax:product_cat': p.tax_product_cat,
-          'tax:product_tag': p.tax_product_tag,
-          'tax:product_brand': p.tax_product_brand,
-          'attribute:Color': p.color_options ? 'Color' : '',
-          'attribute_data:Color': p.color_options ? `0|1|1` : '',
-          'attribute:Size': p.size_options ? 'Size' : '',
-          'attribute_data:Size': p.size_options ? `0|1|1` : '',
-        };
-        
-        return CSV_HEADERS.map(header => {
-          let val = (rowData as any)[header] || '';
-          
-          if (header === 'attribute:Color') return p.color_options;
-          if (header === 'attribute:Size') return p.size_options;
+      let csvContent = '';
 
-          if (typeof val === 'string' && (val.includes(',') || val.includes('"') || val.includes('\n'))) {
-            val = `"${val.replace(/"/g, '""')}"`;
-          }
-          return val;
-        }).join(',');
-      });
+      if (platform === 'woocommerce') {
+          const rows = processedRows.map(p => {
+            const rowData = {
+              post_title: p.post_title,
+              post_name: p.post_name,
+              post_status: p.post_status,
+              sku: p.sku,
+              images: p.finalImageValue,
+              post_content: p.description,
+              post_excerpt: p.short_description,
+              downloadable: 'no',
+              virtual: 'no',
+              visibility: 'visible',
+              stock: '',
+              stock_status: p.stock_status,
+              backorders: 'no',
+              manage_stock: 'no',
+              regular_price: p.regular_price,
+              sale_price: p.sale_price,
+              weight: p.weight,
+              length: p.length,
+              width: p.width,
+              height: p.height,
+              tax_status: 'taxable',
+              tax_class: '',
+              'tax:product_type': (p.color_options || p.size_options) ? 'variable' : 'simple',
+              'tax:product_cat': p.tax_product_cat,
+              'tax:product_tag': p.tax_product_tag,
+              'tax:product_brand': p.tax_product_brand,
+              'attribute:Color': p.color_options ? 'Color' : '',
+              'attribute_data:Color': p.color_options ? `0|1|1` : '',
+              'attribute:Size': p.size_options ? 'Size' : '',
+              'attribute_data:Size': p.size_options ? `0|1|1` : '',
+            };
+            
+            return WOOCOMMERCE_HEADERS.map(header => {
+              let val = (rowData as any)[header] || '';
+              if (header === 'attribute:Color') return p.color_options;
+              if (header === 'attribute:Size') return p.size_options;
+              if (typeof val === 'string' && (val.includes(',') || val.includes('"') || val.includes('\n'))) {
+                val = `"${val.replace(/"/g, '""')}"`;
+              }
+              return val;
+            }).join(',');
+          });
+          csvContent = [WOOCOMMERCE_HEADER_STRING, ...rows].join('\n');
 
-      const csvContent = [CSV_HEADER_STRING, ...rows].join('\n');
+      } else {
+          // Shopify Mapping
+          const rows = processedRows.map(p => {
+              // Logic for prices: Shopify 'Price' is the selling price. 'Compare At' is the original price.
+              const variantPrice = p.sale_price || p.regular_price;
+              const compareAtPrice = p.sale_price ? p.regular_price : '';
+
+              const rowData = {
+                  'Handle': p.post_name,
+                  'Title': p.post_title,
+                  'Body (HTML)': p.description,
+                  'Vendor': p.tax_product_brand || 'Generic',
+                  'Standard Product Type': '',
+                  'Custom Product Type': p.tax_product_cat,
+                  'Tags': p.tax_product_tag,
+                  'Published': 'TRUE',
+                  'Option1 Name': p.color_options ? 'Color' : (p.size_options ? 'Size' : 'Title'),
+                  'Option1 Value': p.color_options || p.size_options || 'Default Title',
+                  'Option2 Name': (p.color_options && p.size_options) ? 'Size' : '',
+                  'Option2 Value': (p.color_options && p.size_options) ? p.size_options : '',
+                  'Option3 Name': '',
+                  'Option3 Value': '',
+                  'Variant SKU': p.sku,
+                  'Variant Grams': p.weight, // Note: Need to ensure this is grams if possible, but passing raw for now
+                  'Variant Inventory Tracker': 'shopify',
+                  'Variant Inventory Qty': '100', // Default stock
+                  'Variant Inventory Policy': 'deny',
+                  'Variant Fulfillment Service': 'manual',
+                  'Variant Price': variantPrice,
+                  'Variant Compare At Price': compareAtPrice,
+                  'Variant Requires Shipping': 'TRUE',
+                  'Variant Taxable': 'TRUE',
+                  'Variant Barcode': '',
+                  'Image Src': p.finalImageValue,
+                  'Image Position': '1',
+                  'Image Alt Text': p.post_title,
+                  'Gift Card': 'FALSE',
+                  'SEO Title': p.post_title,
+                  'SEO Description': p.short_description,
+                  'Status': 'active'
+              };
+
+              return SHOPIFY_HEADERS.map(header => {
+                  let val = (rowData as any)[header] || '';
+                  if (typeof val === 'string' && (val.includes(',') || val.includes('"') || val.includes('\n'))) {
+                      val = `"${val.replace(/"/g, '""')}"`;
+                  }
+                  return val;
+              }).join(',');
+          });
+          csvContent = [SHOPIFY_HEADER_STRING, ...rows].join('\n');
+      }
+
       zip.file("products.csv", csvContent);
 
       // Generate and download zip
@@ -228,7 +310,7 @@ export default function App() {
       const url = URL.createObjectURL(content);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `autocsv_export_${new Date().toISOString().slice(0,10)}.zip`);
+      link.setAttribute('download', `autocsv_${platform}_export_${new Date().toISOString().slice(0,10)}.zip`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -274,7 +356,7 @@ export default function App() {
                   : 'bg-gray-200 text-gray-400 cursor-not-allowed'}`}
             >
               {isPackaging ? <Loader2 className="animate-spin" size={18} /> : <Package size={18} />}
-              {isPackaging ? 'Zipping...' : 'Download ZIP'}
+              {isPackaging ? 'Zipping...' : `Download ${platform === 'woocommerce' ? 'Woo' : 'Shopify'} ZIP`}
             </button>
           </div>
         </div>
@@ -303,29 +385,77 @@ export default function App() {
 
         {/* Configuration Panel (Only visible when items exist) */}
         {products.length > 0 && (
-          <div className="max-w-3xl mx-auto bg-white p-4 rounded-lg border border-gray-200 shadow-sm flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
-             <div className="flex items-center gap-3">
-               <div className="bg-indigo-50 p-2 rounded-md text-indigo-600">
-                 <Settings size={20} />
-               </div>
-               <div>
-                 <h3 className="text-sm font-semibold text-gray-900">Image Hosting Configuration</h3>
-                 <p className="text-xs text-gray-500">How should image URLs appear in the CSV?</p>
-               </div>
-             </div>
+          <div className="max-w-3xl mx-auto bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
              
-             <div className="flex-grow max-w-md w-full relative group">
-                <input
-                  type="text"
-                  placeholder={`e.g. https://meowacc.com/wp-content/uploads/${new Date().getFullYear()}/${String(new Date().getMonth()+1).padStart(2,'0')}/`}
-                  value={imageBaseUrl}
-                  onChange={(e) => setImageBaseUrl(e.target.value)}
-                  className="w-full pl-3 pr-8 py-2 text-sm border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-                />
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 group-hover:text-gray-600 cursor-help" title="The folder where you will upload the ZIP contents. Default matches standard WordPress organization.">
-                  <Info size={16} />
+             {/* Platform Selection Header */}
+             <div className="bg-gray-50 border-b border-gray-100 p-4 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                   <div className="bg-indigo-100 p-1.5 rounded-md text-indigo-700">
+                     <Settings size={18} />
+                   </div>
+                   <span className="font-semibold text-gray-900 text-sm">Export Settings</span>
+                </div>
+                
+                <div className="flex bg-white rounded-lg p-1 border border-gray-200">
+                  <button
+                    onClick={() => setPlatform('woocommerce')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-2 transition-all
+                      ${platform === 'woocommerce' ? 'bg-indigo-50 text-indigo-700 shadow-sm border border-indigo-100' : 'text-gray-500 hover:text-gray-900'}`}
+                  >
+                    <Store size={14} />
+                    WooCommerce
+                  </button>
+                  <button
+                    onClick={() => setPlatform('shopify')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-2 transition-all
+                      ${platform === 'shopify' ? 'bg-green-50 text-green-700 shadow-sm border border-green-100' : 'text-gray-500 hover:text-gray-900'}`}
+                  >
+                    <ShoppingBag size={14} />
+                    Shopify
+                  </button>
                 </div>
              </div>
+
+             <div className="p-5 flex flex-col md:flex-row gap-6 items-start">
+               <div className="flex items-center gap-3 md:w-1/3">
+                 <div className="bg-blue-50 p-2 rounded-md text-blue-600 flex-shrink-0">
+                   <Globe size={20} />
+                 </div>
+                 <div>
+                   <h3 className="text-sm font-semibold text-gray-900">Image Base URL</h3>
+                   <p className="text-xs text-gray-500">
+                     {platform === 'woocommerce' 
+                       ? "Enter your WordPress domain." 
+                       : "Enter the folder URL where you'll upload images."}
+                   </p>
+                 </div>
+               </div>
+               
+               <div className="flex-grow w-full md:w-2/3">
+                  <div className="relative group">
+                    <input
+                      type="text"
+                      placeholder={platform === 'woocommerce' ? "https://yourstore.com" : "https://yourstore.com/images"}
+                      value={storeDomain}
+                      onChange={(e) => setStoreDomain(e.target.value)}
+                      className="w-full pl-3 pr-8 py-2 text-sm border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+                    />
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 cursor-help" title="Enter the URL where these images will be hosted.">
+                      <Info size={16} />
+                    </div>
+                  </div>
+                  <div className="mt-2 text-xs text-gray-500 bg-gray-50 p-2 rounded border border-gray-100 font-mono break-all">
+                    <span className="font-semibold text-gray-400 select-none">Example Link: </span>
+                    <span className="text-indigo-600">
+                      {(() => {
+                        const base = getFormattedBaseUrl(storeDomain) || (platform === 'woocommerce' ? 'https://yourstore.com' : 'https://yourstore.com/images');
+                        const path = getCurrentDatePath();
+                        return `${base}${path}/product-slug.jpg`;
+                      })()}
+                    </span>
+                  </div>
+               </div>
+            </div>
           </div>
         )}
 
